@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>GachaTEC -EL GACHA PROYECTO</title>
+  <meta name="description" content="Sistema gacha transparente con probabilidades on-chain, pity y NFTs en Sepolia" />
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🎲</text></svg>" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="top">
+    <div class="brand"><b>GachaTEC</b></div>
+    <div class="wallet">
+      <span id="red" class="pill"></span>
+      <span id="saldoGch" class="pill ok hidden">0 GCH</span>
+      <button id="btnConectar" class="btn primary">Conectar MetaMask</button>
+      <span id="cuenta" class="pill hidden"></span>
+    </div>
+  </header>
+
+  <div id="aviso" class="aviso hidden"></div>
+  <div id="statsBar" class="stats-bar hidden"></div>
+
+  <nav class="tabs" id="tabs">
+    <button data-tab="banners" class="active">Banners</button>
+    <button data-tab="tienda">Tienda GCH</button>
+    <button data-tab="coleccion">Mi colección</button>
+    <button data-tab="admin" class="hidden">Administrar</button>
+    <button data-tab="historial">Historial</button>
+  </nav>
+
+  <main>
+    <section id="banners" class="tab active">
+      <div id="listaBanners" class="grid"></div>
+    </section>
+
+    <section id="tienda" class="tab">
+      <div class="card">
+        <h3>Comprar GachaCoin (GCH)</h3>
+        <p id="infoTasa" class="muted"></p>
+        <form id="formComprarGch" class="row">
+          <label>ETH a enviar (Sepolia)
+            <input name="eth" type="number" step="0.0005" min="0.0005" value="0.005" required />
+          </label>
+          <button class="btn primary">Comprar GCH</button>
+        </form>
+      </div>
+      <div class="card">
+        <h3>Permiso de gasto (Approve)</h3>
+        <p class="muted">Antes de girar, autoriza a <b>GachaMachine</b> a quemar tus GCH. Permiso actual: <b id="allowanceActual">0 GCH</b>.</p>
+        <form id="formApprove" class="row">
+          <label>Cantidad de GCH a aprobar
+            <input name="gch" type="number" step="1" min="1" value="100" required />
+          </label>
+          <button class="btn">Aprobar GCH</button>
+        </form>
+      </div>
+    </section>
+
+    <section id="coleccion" class="tab">
+      <div id="listaColeccion" class="grid"></div>
+    </section>
+
+    <section id="admin" class="tab">
+      <div class="card">
+        <h3>Crear banner</h3>
+        <form id="formBanner" class="form">
+          <label>Nombre del banner<input name="nombre" required maxlength="60" placeholder="Guerreros Cibernéticos" /></label>
+          <div class="row">
+            <label>Precio por tirada (GCH)<input name="precio" type="number" step="1" min="1" value="10" required /></label>
+            <label>Pity (garantía Legendario)<input name="pity" type="number" min="2" max="100" value="10" required /></label>
+          </div>
+          <div class="row">
+            <label>Común (%)<input name="w0" type="number" step="0.01" min="0" max="100" value="60" required /></label>
+            <label>Raro (%)<input name="w1" type="number" step="0.01" min="0" max="100" value="25" required /></label>
+            <label>Épico (%)<input name="w2" type="number" step="0.01" min="0" max="100" value="12" required /></label>
+            <label>Legendario (%)<input name="w3" type="number" step="0.01" min="0.01" max="100" value="3" required /></label>
+          </div>
+          <label>Portada (opcional, IPFS)<input name="imagen" type="file" accept="image/*" /></label>
+          <button class="btn primary">Crear banner</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h3>Agregar premio a un banner</h3>
+        <form id="formPremio" class="form">
+          <div class="row">
+            <label>ID del banner<input name="bannerId" type="number" min="0" value="0" required /></label>
+            <label>Rareza
+              <select name="rareza">
+                <option value="0">0 - Común</option>
+                <option value="1">1 - Raro</option>
+                <option value="2">2 - Épico</option>
+                <option value="3">3 - Legendario</option>
+              </select>
+            </label>
+          </div>
+          <label>Nombre del personaje/objeto<input name="nombre" required maxlength="60" placeholder="Dragón Cuántico" /></label>
+          <label>Imagen del premio (opcional, IPFS)<input name="imagen" type="file" accept="image/*" /></label>
+          <button class="btn primary">Agregar premio</button>
+        </form>
+      </div>
+
+      <div class="card">
+        <h3>Banners registrados</h3>
+        <div id="adminBanners"></div>
+      </div>
+
+      <div id="bloqueSuperAdmin" class="hidden">
+        <div class="card">
+          <h3>Roles (BANNER_MANAGER_ROLE)</h3>
+          <form id="formRol" class="row">
+            <input name="cuenta" placeholder="0x... dirección del gestor" required />
+            <button class="btn primary" data-accion="grant">Otorgar rol</button>
+            <button class="btn danger" data-accion="revoke">Revocar rol</button>
+          </form>
+        </div>
+        <div class="card">
+          <h3>Tesorería (MultiSignWallet)</h3>
+          <div id="infoTesoreria" class="muted"></div>
+          <div class="acciones" style="margin-top:10px">
+            <button id="btnRetirarTesoreria" class="btn primary">Enviar ETH recaudado a tesorería</button>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section id="historial" class="tab">
+      <div class="row between">
+        <p class="muted">Eventos emitidos por GachaMachine (probabilidad verificable y tiradas en blockchain).</p>
+        <label class="check"><input type="checkbox" id="soloMios" /> Solo los míos</label>
+      </div>
+      <div id="listaHistorial"></div>
+    </section>
+  </main>
+
+  <footer class="pie" id="pie"></footer>
+  <div id="toasts"></div>
+
+  <script src="https://cdn.jsdelivr.net/npm/ethers@6.17.0/dist/ethers.umd.min.js"></script>
+  <script src="contracts.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
