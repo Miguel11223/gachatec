@@ -2,20 +2,20 @@
   "network": "sepolia",
   "chainId": 11155111,
   "deployer": "0xf77E0aEE43fD68b53cA8fB9a78d9517D8Af9FeBe",
-  "deployBlock": 12243996,
+  "deployBlock": 12246947,
   "addresses": {
-    "GachaMachine": "0xE86DDe448BE0EF46a3436ee710802c49eC4b669A",
-    "GachaCoin": "0x492ED3e1Af8152a57AD6403883f2b1ce1786069C",
-    "GachaItemNFT": "0xB83f313864c0a1A8690EcFdbAdEfeB319A3ef3B1",
-    "MultiSignWallet": "0x6c5a969423F337b027aea7E3e56978C08355e6e2"
+    "GachaMachine": "0x0777Ab67972c3b288C68CfB331EBF49240aB79ec",
+    "GachaCoin": "0xf6c69BF8F879596CBd1BC478d235BE47A93D5A92",
+    "GachaItemNFT": "0x8dff0247fac8391283c9128FC542caA2A8aA955c",
+    "MultiSignWallet": "0xf2dBd9DA9D4E04c65aeccAC9D8824c45082E90F1"
   },
   "args": {
     "GachaMachine": [
-      "0x492ED3e1Af8152a57AD6403883f2b1ce1786069C",
-      "0xB83f313864c0a1A8690EcFdbAdEfeB319A3ef3B1"
+      "0xf6c69BF8F879596CBd1BC478d235BE47A93D5A92",
+      "0x8dff0247fac8391283c9128FC542caA2A8aA955c"
     ],
     "GachaCoin": [
-      "0x6c5a969423F337b027aea7E3e56978C08355e6e2",
+      "0xf2dBd9DA9D4E04c65aeccAC9D8824c45082E90F1",
       500
     ],
     "GachaItemNFT": [],

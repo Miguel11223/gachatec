@@ -51,7 +51,7 @@ contract GachaItemNFT is ERC721, ERC721Enumerable, ERC721URIStorage, Ownable {
             name: name_,
             mintedAt: block.timestamp
         });
-        _safeMint(to, tokenId);
+        _mint(to, tokenId);
         _setTokenURI(tokenId, uri);
         emit ItemMinted(tokenId, bannerId, to, rarity, name_);
     }
