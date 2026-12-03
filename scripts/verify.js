@@ -7,7 +7,7 @@ const tmp = path.join(__dirname, "..", "cache", "verify-args");
 fs.mkdirSync(tmp, { recursive: true });
 const hardhatCli = require.resolve("hardhat/internal/cli/cli");
 
-for (const [nombre, address] of Object.entries(dep.addresses)) {
+for (const [nombre, address] of Object.entries(dep.addresses))  {
   const argsFile = path.join(tmp, `${nombre}.js`);
   const args = dep.args?.[nombre] || [];
   fs.writeFileSync(argsFile, `module.exports = ${JSON.stringify(args)};\n`);
