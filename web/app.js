@@ -409,7 +409,7 @@ async function pintarHistorial() {
     const fin = await lector.getBlockNumber();
     const logs = [];
     for (let desde = RED.deployBlock || 0; desde <= fin; desde += 40000) {
-      logs.push(...(await G().queryFilter("*", desde, Math.min(desde + 39999, fin))));
+      logs.push(...(await G().queryFilter("*", desde, Math.min(desde + 9000, fin))));
     }
     const soloMios = $("#soloMios").checked && state.account;
     const filas = logs
