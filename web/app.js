@@ -20,6 +20,7 @@ const state = {
   signer: null,
   isAdmin: false,
   isManager: false,
+  isMultisigOwner: false,
   banners: [],
   gchBalance: 0n,
   allowance: 0n,
@@ -90,6 +91,7 @@ function crearContratos(runner) {
 const G = () => contratos.GachaMachine;
 const C = () => contratos.GachaCoin;
 const N = () => contratos.GachaItemNFT;
+const M = () => contratos.MultiSignWallet;
 const escritura = (nombre) => contratos[nombre].connect(state.signer);
 
 // ------------------------------------------------------------ MetaMask
@@ -189,28 +191,31 @@ async function refrescar() {
     state.rate = rate;
 
     if (state.account) {
-      const [bal, allow, isAdmin, isManager] = await Promise.all([
+      const [bal, allow, isAdmin, isManager, isMsOwner] = await Promise.all([
         C().balanceOf(state.account),
         C().allowance(state.account, RED.addresses.GachaMachine),
         G().hasRole(adminRole, state.account),
         G().hasRole(managerRole, state.account),
+        M().isOwner(state.account).catch(() => false),
       ]);
       state.gchBalance = bal;
       state.allowance = allow;
       state.isAdmin = isAdmin;
       state.isManager = isManager;
+      state.isMultisigOwner = isMsOwner;
       $("#saldoGch").textContent = fmt(bal, "GCH");
     } else {
       state.gchBalance = state.allowance = 0n;
-      state.isAdmin = state.isManager = false;
+      state.isAdmin = state.isManager = state.isMultisigOwner = false;
     }
   } catch (e) {
     aviso(`No se pudo leer el contrato en ${esc(RED.name)}: ${esc(mensajeError(e))}`);
     return;
   }
 
-  $('[data-tab="admin"]').classList.toggle("hidden", !(state.isAdmin || state.isManager));
-  $("#bloqueSuperAdmin").classList.toggle("hidden", !state.isAdmin);
+  const puedeVerAdmin = state.isAdmin || state.isManager || state.isMultisigOwner;
+  $('[data-tab="admin"]').classList.toggle("hidden", !puedeVerAdmin);
+  $("#bloqueSuperAdmin").classList.toggle("hidden", !(state.isAdmin || state.isMultisigOwner));
   if ($("#tabs button.active").classList.contains("hidden")) $('[data-tab="banners"]').click();
 
   $("#infoTasa").textContent = `Tasa actual: 1 ETH = ${state.rate.toString()} GCH (0.005 ETH = ${(state.rate * 5n) / 1000n} GCH).`;
@@ -219,7 +224,7 @@ async function refrescar() {
   await Promise.all([
     pintarBanners(),
     pintarColeccion(),
-    state.isAdmin || state.isManager ? pintarAdmin() : null,
+    puedeVerAdmin ? pintarAdmin() : null,
     cargarStatsBackend(),
   ]);
   if ($("#historial").classList.contains("active")) pintarHistorial();
@@ -333,15 +338,120 @@ async function pintarColeccion() {
   cargarPosters(cont);
 }
 
-// ------------------------------------------------------------ admin
+// ------------------------------------------------------------ admin + MultiSignWallet
+async function pintarMultisig() {
+  let panel = $("#panelMultisig");
+  if (!panel && $("#btnRetirarTesoreria")) {
+    panel = document.createElement("div");
+    panel.id = "panelMultisig";
+    panel.style.marginTop = "1rem";
+    $("#btnRetirarTesoreria").insertAdjacentElement("afterend", panel);
+  }
+  if (!panel) return;
+
+  try {
+    const [owners, reqApprovals, remaining, limit, txs, payees] = await Promise.all([
+      M().getOwners(),
+      M().requiredApprovals(),
+      M().remainingToday(),
+      M().dailyLimit(),
+      M().getTransactions(),
+      M().getPayees().catch(() => []),
+    ]);
+
+    const ahora = Math.floor(Date.now() / 1000);
+    const filas = await Promise.all(
+      txs.map(async (tx, id) => {
+        const ejecutada = Boolean(tx.executed);
+        const cancelada = Boolean(tx.canceled);
+        const expira = Number(tx.expiresAt);
+        const expirada = !ejecutada && !cancelada && expira > 0 && expira <= ahora;
+        const pendiente = !ejecutada && !cancelada && !expirada;
+        const yaAprobo =
+          pendiente && state.isMultisigOwner && state.account
+            ? await M().approvals(id, state.account).catch(() => false)
+            : false;
+
+        let estadoHtml = "";
+        let accionesHtml = "";
+
+        if (ejecutada) {
+          estadoHtml = `<span class="estado ok">Ejecutada</span>`;
+        } else if (cancelada) {
+          estadoHtml = `<span class="estado bad">Cancelada</span>`;
+        } else if (expirada) {
+          estadoHtml = `<span class="estado bad">Expirada</span>`;
+        } else {
+          estadoHtml = `<span class="estado">Pendiente (${tx.approvalCount}/${reqApprovals} firmas)</span>`;
+          if (state.isMultisigOwner) {
+            const btns = [];
+            if (!yaAprobo) {
+              btns.push(`<button class="btn" data-ms-approve="${id}">Aprobar</button>`);
+            } else {
+              btns.push(`<button class="btn" data-ms-revoke="${id}">Quitar firma</button>`);
+            }
+            if (BigInt(tx.approvalCount) >= BigInt(reqApprovals)) {
+              btns.push(`<button class="btn primary" data-ms-execute="${id}">Ejecutar</button>`);
+            }
+            if (mismo(tx.proposer, state.account)) {
+              btns.push(`<button class="btn danger" data-ms-cancel="${id}">Cancelar</button>`);
+            }
+            accionesHtml = `<div class="row" style="gap:.4rem;flex-wrap:wrap">${btns.join("")}</div>`;
+          }
+        }
+
+        return `<tr>
+          <td>#${id}</td>
+          <td>${linkAddr(tx.to)}</td>
+          <td><b>${fmt(tx.amount, "ETH")}</b></td>
+          <td>${estadoHtml}</td>
+          <td>${accionesHtml || '<span class="muted">—</span>'}</td>
+        </tr>`;
+      })
+    );
+
+    const formProponer = state.isMultisigOwner
+      ? `<form id="formMsProponer" class="row" style="margin:.75rem 0;gap:.5rem;flex-wrap:wrap">
+          <input name="destino" placeholder="Destino 0x..." required style="min-width:210px" />
+          <input name="eth" type="number" step="0.0001" min="0.0001" placeholder="Monto ETH" required style="width:120px" />
+          <input name="horas" type="number" step="1" min="1" value="24" title="Vigencia en horas" required style="width:95px" />
+          <button class="btn primary">Proponer retiro</button>
+          ${payees.length ? `<button type="button" id="btnMsRelease" class="btn">Repartir a beneficiarios</button>` : ""}
+        </form>`
+      : `<p class="muted" style="margin-top:.5rem">Tu cuenta no está registrada como firmante (owner) en MultiSignWallet.</p>`;
+
+    panel.innerHTML = `
+      <hr style="margin:1rem 0;opacity:.2" />
+      <div class="muted" style="margin-bottom:.4rem">
+        Firmantes: <b>${owners.map(short).join(", ")}</b> · Quórum requerido: <b>${reqApprovals} de ${owners.length}</b> · Disponible hoy: <b>${fmt(remaining, "ETH")}</b> / ${fmt(limit, "ETH")}
+      </div>
+      ${formProponer}
+      ${
+        filas.length
+          ? `<div class="tabla"><table>
+              <tr><th>ID</th><th>Destino</th><th>Monto</th><th>Estado / Firmas</th><th>Acciones</th></tr>
+              ${filas.reverse().join("")}
+            </table></div>`
+          : `<p class="muted">No hay propuestas registradas en MultiSignWallet todavía.</p>`
+      }
+    `;
+  } catch (e) {
+    panel.innerHTML = `<p class="estado bad">No se pudo leer MultiSignWallet: ${esc(mensajeError(e))}</p>`;
+  }
+}
+
 async function pintarAdmin() {
-  if (state.isAdmin) {
+  if (state.isAdmin || state.isMultisigOwner) {
     const [tesoreria, saldoCoin, saldoTes] = await Promise.all([
       C().treasury(),
       lector.getBalance(RED.addresses.GachaCoin),
       lector.getBalance(RED.addresses.MultiSignWallet),
     ]);
     $("#infoTesoreria").innerHTML = `Tesorería: ${linkAddr(tesoreria)} · Saldo tesorería: <b>${fmt(saldoTes, "ETH")}</b> · En GachaCoin: <b>${fmt(saldoCoin, "ETH")}</b>`;
+    if ($("#btnRetirarTesoreria")) {
+      $("#btnRetirarTesoreria").classList.toggle("hidden", !state.isAdmin);
+    }
+    await pintarMultisig();
   }
 
   $("#adminBanners").innerHTML = `<div class="tabla"><table>
@@ -411,6 +521,18 @@ const DESCRIPCION = {
     `${linkAddr(a.buyer ?? a[0])} compró <b>${fmt(a.gchAmount ?? a.tokens ?? a[2], "GCH")}</b> por ${fmt(a.ethAmount ?? a.eth ?? a[1], "ETH")}`,
   Transfer: (a) =>
     `${linkAddr(a.from)} transfirió el NFT <b>#${a.tokenId}</b> a ${linkAddr(a.to)}`,
+  TransactionSubmitted: (a) =>
+    `Propuesta multifirma #${a.txId}: <b>${fmt(a.amount, "ETH")}</b> hacia ${linkAddr(a.to)}`,
+  TransactionApproved: (a) =>
+    `${linkAddr(a.owner)} aprobó la propuesta multifirma #${a.txId}`,
+  ApprovalRevoked: (a) =>
+    `${linkAddr(a.owner)} revocó su firma en la propuesta #${a.txId}`,
+  TransactionExecuted: (a) =>
+    `Propuesta multifirma #${a.txId} ejecutada: <b>${fmt(a.amount, "ETH")}</b> enviados a ${linkAddr(a.to)}`,
+  TransactionCanceled: (a) =>
+    `Propuesta multifirma #${a.txId} cancelada por ${linkAddr(a.proposer)}`,
+  PaymentReleased: (a) =>
+    `Pago multifirma liberado: <b>${fmt(a.amount, "ETH")}</b> a ${linkAddr(a.payee)}`,
 };
 
 async function pintarHistorial() {
@@ -425,6 +547,7 @@ async function pintarHistorial() {
     const gachaLogs = G().connect(rpcLogs);
     const coinLogs = C().connect(rpcLogs);
     const nftLogs = N().connect(rpcLogs);
+    const msLogs = M().connect(rpcLogs);
 
     const fin = await rpcLogs.getBlockNumber();
     const inicio =
@@ -439,12 +562,13 @@ async function pintarHistorial() {
 
     const lotes = await Promise.all(
       rangos.map(async ([desde, hasta]) => {
-        const [evGacha, evCoin, evNft] = await Promise.all([
+        const [evGacha, evCoin, evNft, evMs] = await Promise.all([
           gachaLogs.queryFilter("*", desde, hasta).catch(() => []),
           coinLogs.queryFilter("*", desde, hasta).catch(() => []),
           nftLogs.queryFilter("*", desde, hasta).catch(() => []),
+          msLogs.queryFilter("*", desde, hasta).catch(() => []),
         ]);
-        return [...evGacha, ...evCoin, ...evNft];
+        return [...evGacha, ...evCoin, ...evNft, ...evMs];
       })
     );
 
@@ -522,18 +646,53 @@ function conectarUI() {
       );
     } else if (b.id === "btnRetirarTesoreria") {
       await enviar("Enviar ETH a tesorería", () => escritura("GachaCoin").withdrawToTreasury());
+    } else if (d.msApprove !== undefined) {
+      await enviar(`Aprobar propuesta #${d.msApprove}`, () =>
+        escritura("MultiSignWallet").approveTransaction(d.msApprove)
+      );
+    } else if (d.msRevoke !== undefined) {
+      await enviar(`Revocar firma en propuesta #${d.msRevoke}`, () =>
+        escritura("MultiSignWallet").revokeApproval(d.msRevoke)
+      );
+    } else if (d.msExecute !== undefined) {
+      await enviar(`Ejecutar propuesta #${d.msExecute}`, () =>
+        escritura("MultiSignWallet").executeTransaction(d.msExecute)
+      );
+    } else if (d.msCancel !== undefined) {
+      await enviar(`Cancelar propuesta #${d.msCancel}`, () =>
+        escritura("MultiSignWallet").cancelTransaction(d.msCancel)
+      );
+    } else if (b.id === "btnMsRelease") {
+      await enviar("Repartir fondos a beneficiarios", () =>
+        escritura("MultiSignWallet").releasePayments()
+      );
     }
   });
 
   document.body.addEventListener("submit", async (ev) => {
     const f = ev.target;
-    if (!f.dataset.transfer) return;
-    ev.preventDefault();
-    const destino = f.destino.value.trim();
-    if (!ethers.isAddress(destino)) return toast("Dirección inválida", "bad");
-    await enviar(`Transferir NFT #${f.dataset.transfer}`, () =>
-      escritura("GachaItemNFT").transferFrom(state.account, destino, f.dataset.transfer)
-    );
+    if (f.dataset.transfer) {
+      ev.preventDefault();
+      const destino = f.destino.value.trim();
+      if (!ethers.isAddress(destino)) return toast("Dirección inválida", "bad");
+      await enviar(`Transferir NFT #${f.dataset.transfer}`, () =>
+        escritura("GachaItemNFT").transferFrom(state.account, destino, f.dataset.transfer)
+      );
+    } else if (f.id === "formMsProponer") {
+      ev.preventDefault();
+      const destino = f.destino.value.trim();
+      const ethStr = f.eth.value.trim();
+      const horas = Number(f.horas.value || 24);
+      if (!ethers.isAddress(destino)) return toast("Dirección destino inválida", "bad");
+      if (!(Number(ethStr) > 0)) return toast("Monto ETH inválido", "bad");
+      if (!(horas > 0)) return toast("Vigencia en horas inválida", "bad");
+      const monto = ethers.parseEther(ethStr);
+      const duracion = BigInt(Math.round(horas * 3600));
+      const ok = await enviar(`Proponer retiro de ${ethStr} ETH`, () =>
+        escritura("MultiSignWallet").submitTransaction(destino, monto, duracion)
+      );
+      if (ok) f.reset();
+    }
   });
 
   $("#formComprarGch").onsubmit = async (ev) => {
