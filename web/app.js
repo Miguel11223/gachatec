@@ -423,7 +423,7 @@ async function pintarMultisig() {
     panel.innerHTML = `
       <hr style="margin:1rem 0;opacity:.2" />
       <div class="muted" style="margin-bottom:.4rem">
-        Firmantes: <b>${owners.map(short).join(", ")}</b> · Quórum requerido: <b>${reqApprovals} de ${owners.length}</b> · Disponible hoy: <b>${fmt(remaining, "ETH")}</b> / ${fmt(limit, "ETH")}
+        Firmantes: <b>${owners.map(short).join(", ")}</b> · Personas requeridas: <b>${reqApprovals} de ${owners.length}</b> · Límite diario: <b>${limit === 0n ? "Sin límite" : `${fmt(remaining, "ETH")} / ${fmt(limit, "ETH")}`}</b>
       </div>
       ${formProponer}
       ${
