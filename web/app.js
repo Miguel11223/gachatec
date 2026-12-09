@@ -3,6 +3,7 @@ const { ethers } = window;
 const CFG = window.GACHATEC || { redes: {}, abis: {} };
 const IPFS_GATEWAY = "https://gateway.pinata.cloud/ipfs/";
 const RAREZAS = ["Común", "Raro", "Épico", "Legendario"];
+const SEPOLIA_LOGS_RPC = "https://ethereum-sepolia-rpc.publicnode.com";
 
 function elegirRed() {
   const pedida = new URLSearchParams(location.search).get("red");
@@ -156,11 +157,17 @@ async function cargarStatsBackend() {
     const res = await fetch(`/api/stats?red=${RED.key}`);
     if (!res.ok) return;
     const s = await res.json();
+    const activeBanners = s.activeBanners ?? state.banners.filter((b) => b.active).length;
+    const totalBanners = s.totalBanners ?? s.metricas?.bannersCreados ?? state.banners.length;
+    const totalPulls = s.totalPulls ?? s.metricas?.tiradasRecientes ?? 0;
+    const totalNFTs = s.totalNFTs ?? s.metricas?.nftsAcunados ?? 0;
+    const treasuryETH = s.treasuryETH ?? s.metricas?.ethEnTesoreria ?? 0;
+
     const bar = $("#statsBar");
-    bar.innerHTML = `<span>Banners activos: <b>${s.activeBanners}/${s.totalBanners}</b></span>
-      <span>Tiradas totales: <b>${s.totalPulls}</b></span>
-      <span>NFTs minteados: <b>${s.totalNFTs}</b></span>
-      <span>Tesorería: <b>${Number(s.treasuryETH).toFixed(4)} ETH</b></span>`;
+    bar.innerHTML = `<span>Banners activos: <b>${activeBanners}/${totalBanners}</b></span>
+      <span>Tiradas totales: <b>${totalPulls}</b></span>
+      <span>NFTs minteados: <b>${totalNFTs}</b></span>
+      <span>Tesorería: <b>${Number(treasuryETH).toFixed(4)} ETH</b></span>`;
     bar.classList.remove("hidden");
   } catch {}
 }
@@ -393,32 +400,77 @@ async function subirImagen(nombre, descripcion, rarity, file) {
   }
 }
 
-// ------------------------------------------------------------ historial
+// ------------------------------------------------------------ historial general
 const DESCRIPCION = {
   BannerCreated: (a) => `Banner #${a.bannerId} creado: ${esc(a.name)} (${fmt(a.pullPrice, "GCH")}, pity ${a.pityThreshold})`,
   BannerStatusChanged: (a) => `Banner #${a.bannerId} ${a.active ? "activado" : "desactivado"}`,
   PrizeAdded: (a) => `Premio agregado al banner #${a.bannerId}: ${esc(a.name)} (<span class="rareza-${a.rarity}">${RAREZAS[Number(a.rarity)]}</span>)`,
   Pulled: (a) =>
     `${linkAddr(a.player)} obtuvo <b>${esc(a.prizeName)}</b> (<span class="rareza-${a.rarity}">${RAREZAS[Number(a.rarity)]}</span>, #${a.tokenId}) en banner #${a.bannerId} · roll ${a.roll}/10000 ${a.pityTriggered ? "🌟 <b>PITY</b>" : ""}`,
+  TokensPurchased: (a) =>
+    `${linkAddr(a.buyer ?? a[0])} compró <b>${fmt(a.gchAmount ?? a.tokens ?? a[2], "GCH")}</b> por ${fmt(a.ethAmount ?? a.eth ?? a[1], "ETH")}`,
+  Transfer: (a) =>
+    `${linkAddr(a.from)} transfirió el NFT <b>#${a.tokenId}</b> a ${linkAddr(a.to)}`,
 };
 
 async function pintarHistorial() {
   const cont = $("#listaHistorial");
   cont.innerHTML = `<p class="muted">Leyendo eventos de la blockchain…</p>`;
   try {
-    const fin = await lector.getBlockNumber();
-    const logs = [];
-    for (let desde = RED.deployBlock || 0; desde <= fin; desde += 40000) {
-      logs.push(...(await G().queryFilter("*", desde, Math.min(desde + 9000, fin))));
+    const rpcLogs =
+      RED.key === "localhost"
+        ? lector
+        : new ethers.JsonRpcProvider(SEPOLIA_LOGS_RPC, RED.chainId, { staticNetwork: true });
+
+    const gachaLogs = G().connect(rpcLogs);
+    const coinLogs = C().connect(rpcLogs);
+    const nftLogs = N().connect(rpcLogs);
+
+    const fin = await rpcLogs.getBlockNumber();
+    const inicio =
+      RED.key === "localhost"
+        ? RED.deployBlock || 0
+        : Math.max(RED.deployBlock || 0, fin - 45000);
+
+    const rangos = [];
+    for (let desde = inicio; desde <= fin; desde += 9000) {
+      rangos.push([desde, Math.min(desde + 8999, fin)]);
     }
+
+    const lotes = await Promise.all(
+      rangos.map(async ([desde, hasta]) => {
+        const [evGacha, evCoin, evNft] = await Promise.all([
+          gachaLogs.queryFilter("*", desde, hasta).catch(() => []),
+          coinLogs.queryFilter("*", desde, hasta).catch(() => []),
+          nftLogs.queryFilter("*", desde, hasta).catch(() => []),
+        ]);
+        return [...evGacha, ...evCoin, ...evNft];
+      })
+    );
+
+    const logs = lotes.flat();
     const soloMios = $("#soloMios").checked && state.account;
+
     const filas = logs
       .filter((l) => l.fragment && DESCRIPCION[l.fragment.name])
+      .filter((l) => {
+        if (l.fragment.name !== "Transfer") return true;
+        return (
+          mismo(l.address, RED.addresses.GachaItemNFT) &&
+          !mismo(l.args.from, ethers.ZeroAddress)
+        );
+      })
       .filter((l) => !soloMios || l.args.some((v) => typeof v === "string" && mismo(v, state.account)))
-      .reverse()
+      .sort((a, b) => b.blockNumber - a.blockNumber || b.index - a.index)
       .slice(0, 100);
+
     cont.innerHTML = filas.length
-      ? filas.map((l) => `<div class="historial-item"><span class="tipo">${l.fragment.name}</span><span>${DESCRIPCION[l.fragment.name](l.args)} · <span class="muted">bloque ${l.blockNumber}</span> ${linkTx(l.transactionHash)}</span></div>`).join("")
+      ? filas
+          .map(
+            (l) =>
+              `<div class="historial-item"><span class="tipo">${l.fragment.name}</span><span>${DESCRIPCION[l.fragment.name](l.args)} · <span class="muted">bloque ${l.blockNumber}</span> ${linkTx(l.transactionHash)}</span></div>`
+          )
+          .join("")
       : `<p class="muted">Sin eventos todavía.</p>`;
   } catch (e) {
     cont.innerHTML = `<p class="estado bad">No se pudo leer el historial: ${esc(mensajeError(e))}</p>`;
